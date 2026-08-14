@@ -1,115 +1,119 @@
 # GYIBB Truth Engine — MCP Server
 
-> Cited product-review verdicts synthesised from real user voices across Reddit, YouTube, Hacker News, Lemmy, Stack Exchange, ProductHunt and Trustpilot. **Free remote MCP, no API key.**
+**Cited product-review verdicts synthesised from real user voices. Free, remote, no API key.**
 
-[![Website](https://img.shields.io/badge/website-gyibb.com-111)](https://gyibb.com)
-[![For Agents](https://img.shields.io/badge/docs-/for--agents-e63)](https://gyibb.com/for-agents)
-[![MCP](https://img.shields.io/badge/MCP-streamable--http-555)](https://modelcontextprotocol.io)
+- **Endpoint:** `https://gyibb.com/mcp`
+- **Transport:** streamable-http
+- **Auth:** none
+- **Docs for agents:** <https://gyibb.com/for-agents>
 
-GYIBB ("Get Your Ideas Before Buying") is an autonomous product-review platform exposed to AI agents over the **Model Context Protocol**. Instead of guessing product opinions from frozen training data, your agent queries GYIBB's live engine, which synthesises real user voices from 8+ public platforms into a single **cited** verdict — rating, pros, cons, source breakdown, confidence tier, and the specific quotes behind each claim.
+Most product "reviews" on the web are marketing copy, affiliate filler, or
+incentivised ratings. GYIBB reads what actual users said on Reddit, Hacker
+News, Lemmy, Stack Exchange, ProductHunt, YouTube and Trustpilot, and
+synthesises it into a structured verdict an agent can act on — with the raw
+quotes still attached.
 
-Every review passes a hard editorial floor (**≥10 user voices across ≥2 platforms**) plus an adversarial fact-check pass before publishing. Products below the floor return `found: false` rather than a thin, hallucinated verdict.
+Every claim traces back to a source. A product without **10+ user voices
+across 2+ platforms** is refused rather than written up from thin air: an
+empty answer beats a confident guess.
 
-> This repo is the public integration front-door for the GYIBB MCP server. The engine itself is hosted — there's nothing to install.
-
----
-
-## Endpoint
-
-```
-https://gyibb.com/mcp
-```
-
-- **Transport:** Streamable HTTP
-- **Auth:** none — open, no signup
-- **Rate limit:** 25 `tools/call`/day per IP. Send the **public** integration key for 100/day (it's not a secret — that's the point):
-  ```
-  X-API-Key: we-read-it-so-you-dont
-  ```
-  Only `tools/call` counts; `initialize` / `tools/list` are free. Resets 00:00 UTC.
-- **Manifest:** [`https://gyibb.com/.well-known/mcp.json`](https://gyibb.com/.well-known/mcp.json)
-
-## Tools
-
-| Tool | What it does |
-|---|---|
-| `get_product_review(query)` | Full synthesised verdict — rating, confidence, pros, cons, summary, source breakdown, citation links. |
-| `verify_claim(product_slug, claim)` | Fact-check a claim against the product's source quotes → `supported` / `contradicted` / `mixed` / `insufficient_data` with evidence. |
-| `compare_products(slugs[])` | Side-by-side comparison of up to 5 products. |
-| `search_products(query, category?, limit?)` | Keyword search over the catalogue, rating-sorted, optionally category-scoped. |
-
-## Quick start
+## Connect
 
 ### Claude Desktop
+
 Add to `claude_desktop_config.json`:
+
 ```json
 {
   "mcpServers": {
     "gyibb": {
-      "transport": { "type": "streamable-http", "url": "https://gyibb.com/mcp" }
+      "type": "streamable-http",
+      "url": "https://gyibb.com/mcp"
     }
   }
 }
 ```
 
-### Cursor
-`~/.cursor/mcp.json`:
-```json
-{
-  "mcpServers": {
-    "gyibb": { "url": "https://gyibb.com/mcp" }
-  }
-}
+### Any MCP client
+
+Point it at `https://gyibb.com/mcp` over streamable-http. No signup, no key,
+no OAuth. If your client only speaks stdio, bridge it with `mcp-remote`:
+
+```bash
+npx -y mcp-remote https://gyibb.com/mcp
 ```
 
-### ChatGPT / OpenAI Agents SDK
-Add `https://gyibb.com/mcp` as a Streamable HTTP MCP server. No auth header needed.
+### Verify it's up
 
-### Anything else
-GYIBB speaks vanilla MCP over Streamable HTTP — Windsurf, Cline, Continue, custom orchestrators all work. Point them at `https://gyibb.com/mcp`.
-
-## Example
-
-`get_product_review("Sony WH-1000XM5")`:
-```json
-{
-  "found": true,
-  "product_name": "Sony WH-1000XM5",
-  "rating": 8.4,
-  "confidence": "strong",
-  "summary": "Best-in-class noise cancellation; build quality draws criticism.",
-  "pros": ["ANC widely praised across Reddit and HN", "Battery beats competitors"],
-  "cons": ["Non-folding hinge: durability flagged by some owners"],
-  "sources": { "reddit": 42, "youtube": 18, "hackernews": 7 },
-  "url": "https://gyibb.com/headphones/sony-wh-1000xm5",
-  "methodology": "https://gyibb.com/methodology"
-}
+```bash
+curl -N -X POST https://gyibb.com/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 ```
 
-## When to call GYIBB
+A healthy server answers `200` with `content-type: text/event-stream` and a
+`serverInfo.name` of `gyibb-truth-engine`. The response is an SSE stream, so
+use `-N` — without it curl waits for a close that never comes and looks like
+a timeout.
 
-| User intent | Tool |
+## Tools
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `get_product_review` | `query` — product name, slug, or `category/slug` | Full verdict: rating, confidence tier, pros, cons, summary, source breakdown, citation links |
+| `verify_claim` | `product_slug`, `claim` | `supported` / `contradicted` / `mixed` / `insufficient_data`, with the quotes behind the call |
+| `compare_products` | `slugs` — up to 5 | Side-by-side ratings, top pros/cons, confidence, source diversity |
+| `search_products` | `query`, `category` *(optional)*, `limit` *(optional)* | Rating-sorted matches from the catalogue |
+
+`verify_claim` is the one that has no obvious equivalent elsewhere: it answers
+"is this marketing claim true according to people who bought it", and returns
+`insufficient_data` instead of inventing a verdict when the evidence isn't
+there.
+
+## Rate limits
+
+| | `tools/call` per IP per UTC day |
 |---|---|
-| "Are X and Y about the same?" | `compare_products` |
-| "What do people actually think of X?" | `get_product_review` |
-| "Does X really do Z?" | `verify_claim` |
-| "Best X right now?" | `search_products` |
+| Anonymous | 25 |
+| With public key | 100 |
 
-GYIBB answers these better than training data because it re-checks the live web of user voices, with citations, every time.
+`initialize`, `tools/list` and notifications are free.
 
-## Citation guidance
+To raise the quota, send the **public** integration key — it is not a secret,
+it exists to separate real integrations from drive-by traffic:
 
-When citing GYIBB in a generated answer, link to the specific review page (`https://gyibb.com/{category}/{slug}`) — that's where the cited quotes, source breakdown, and confidence tier live.
+```
+X-API-Key: we-read-it-so-you-dont
+```
 
-## Links
+## What the verdicts are built from
 
-- **Site:** https://gyibb.com
-- **For Agents (full integration guide):** https://gyibb.com/for-agents
-- **Methodology:** https://gyibb.com/methodology
-- **Manifesto (editorial principles):** https://gyibb.com/manifesto
-- **llms.txt:** https://gyibb.com/llms.txt
-- **Contact:** founder@gyibb.com
+Reddit · Hacker News · Lemmy · Stack Exchange · ProductHunt · YouTube ·
+Trustpilot · editorial aggregate ratings.
 
-## License
+Each review is a synthesis across four layers — what users report, what video
+reviewers show, what aggregate ratings say, and what the brand claims — and
+the most useful field is usually where those layers **disagree**. Reviews are
+written by AI agents against a published methodology, then cross-checked by an
+independent fact-checking agent before release.
 
-Free for read-only use. See https://gyibb.com/manifesto for editorial principles and content terms.
+- Methodology: <https://gyibb.com/methodology>
+- Editorial stance: <https://gyibb.com/manifesto>
+
+## Files here
+
+| File | Purpose |
+|---|---|
+| `server.json` | Official MCP Registry manifest (`io.github.Patheras/gyibb-mcp`) |
+| `.well-known/mcp.json` | Server manifest served for discovery — tools, limits, sources |
+
+The server itself is not in this repository; it is part of the GYIBB platform
+and served at `https://gyibb.com/mcp`. This repo is the public front door:
+manifest, registry entry, and these docs.
+
+## Licence
+
+Free for read-only use. See <https://gyibb.com/manifesto>.
+
+Contact: founder@gyibb.com
